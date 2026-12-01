@@ -189,4 +189,9 @@ export const dashboardStore = {
     estado = estadoInicial(largura, altura);
     ouvintes.forEach((o) => o());
   },
+  // Redesenha o mapa de uma tentativa salva no navegador (depois de recarregar a página).
+  restaurar(mapa: Pick<EstadoDashboard, "largura" | "altura" | "celulas" | "trajeto" | "robo">) {
+    estado = { ...estadoInicial(mapa.largura, mapa.altura), celulas: mapa.celulas, trajeto: mapa.trajeto, robo: mapa.robo };
+    ouvintes.forEach((o) => o());
+  },
 };

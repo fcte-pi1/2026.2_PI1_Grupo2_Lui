@@ -21,6 +21,8 @@ function App() {
   const [erroSessoes, setErroSessoes] = useState<string | null>(null);
   const [carregandoSessoes, setCarregandoSessoes] = useState(!diagnosticOnly);
   const [versaoSessoes, setVersaoSessoes] = useState(0);
+  // usa os labirintos salvos no navegador.
+  const [semBanco, setSemBanco] = useState(false);
 
   const [pedidoSessoes,setPedidoSessoes]=useState(0);
   const atualizarSessoes=useCallback(()=>{
@@ -34,12 +36,12 @@ function App() {
     let active=true;
     void getSessions().then(dados=>{
       if(!active)return;
-      setSessoes(dados);setVersaoSessoes(value=>value+1);
+      setSemBanco(false);setSessoes(dados);setVersaoSessoes(value=>value+1);
     }).catch(erro=>{
       if(!active)return;
       const mensagem=mensagemErro(erro);
       // Backend em monitor ao vivo (sem banco) responde 503: não é falha, só não há histórico.
-      if(mensagem.includes("(503)")){setSessoes([]);setVersaoSessoes(value=>value+1);return;}
+      if(mensagem.includes("(503)")){setSemBanco(true);setSessoes([]);setVersaoSessoes(value=>value+1);return;}
       setErroSessoes(mensagem);
     })
       .finally(()=>{if(active)setCarregandoSessoes(false);});
@@ -51,6 +53,7 @@ function App() {
       <div className={tela === "dashboard" ? "block" : "hidden"}>
         <Dashboard
           diagnosticOnly={diagnosticOnly}
+          semBanco={semBanco}
           onAbrirHistorico={() => setTela("historico")}
           sessoes={sessoes}
           erroSessoes={erroSessoes}

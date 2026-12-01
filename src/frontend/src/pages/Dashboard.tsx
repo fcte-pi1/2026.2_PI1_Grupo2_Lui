@@ -9,6 +9,8 @@ import { iniciarSimulador } from "../services/simulador";
 import { MazeLegend, MazeMap } from "../components/MazeMap";
 import { BatteryAlert, RobotStateBadge, StatusPanel } from "../components/StatusPanel";
 import { SessionOverview } from "../components/SessionOverview";
+import { LabirintosSalvos } from "../components/LabirintosSalvos";
+import { labirintosSalvos } from "../services/labirintosSalvos";
 import type { Sessao } from "../services/api";
 import type { MensagemDashboard } from "../types/telemetry";
 
@@ -28,6 +30,7 @@ function ehMensagemDashboard(data: unknown): data is MensagemDashboard {
 
 interface DashboardProps {
   diagnosticOnly?: boolean;
+  semBanco?: boolean;
   onAbrirHistorico: () => void;
   sessoes: Sessao[] | null;
   erroSessoes: string | null;
@@ -38,6 +41,7 @@ interface DashboardProps {
 
 export function Dashboard({
   diagnosticOnly=false,
+  semBanco=false,
   onAbrirHistorico,
   sessoes,
   erroSessoes,
@@ -61,6 +65,12 @@ export function Dashboard({
     if (fonte === "simulador") {
       return iniciarSimulador({ largura, altura }, dashboardStore.dispatch);
     }
+    const ultima = labirintosSalvos.ultima();
+    if (ultima) dashboardStore.restaurar(ultima);
+    const aplicar = (mensagem: MensagemDashboard) => {
+      dashboardStore.dispatch(mensagem);
+      labirintosSalvos.acompanhar(mensagem, dashboardStore.getState());
+    };
     const socket = connectTelemetry((data) => {
       if (typeof data === "object" && data !== null && !Array.isArray(data)) {
         const packet = data as Record<string, unknown>;
@@ -73,11 +83,11 @@ export function Dashboard({
         // MazeMap do firmware compartilha robot + cell em um único pacote.
         const adaptadas = adaptarPacoteFirmware(data, dashboardStore.getState().altura);
         if (adaptadas) {
-          adaptadas.forEach((mensagem) => dashboardStore.dispatch(mensagem));
+          adaptadas.forEach(aplicar);
           return;
         }
       }
-      if (ehMensagemDashboard(data)) dashboardStore.dispatch(data);
+      if (ehMensagemDashboard(data)) aplicar(data);
     });
     return () => socket.close();
   }, [fonte, tamanhoSimulado, rodada, onAtualizarSessoes]);
@@ -148,7 +158,10 @@ export function Dashboard({
           </section>
         </div>
 
+        {fonte!=="simulador"&&<LabirintosSalvos/>}
+
         <SessionOverview
+          semBanco={semBanco}
           sessoes={sessoes}
           erroSessoes={erroSessoes}
           carregandoSessoes={carregandoSessoes}
