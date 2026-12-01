@@ -30,6 +30,9 @@ public:
     // as entradas a HIGH (brake elétrico), quando o driver está habilitado.
     void stop();
     void brake();
+    // Último comando de PWM pedido a cada motor (-255..255), para o log.
+    int16_t lastLeftCommand() const { return _lastLeft; }
+    int16_t lastRightCommand() const { return _lastRight; }
 
 private:
     void writeMotor(uint8_t in1Pin, uint8_t in2Pin,
@@ -40,6 +43,8 @@ private:
     uint8_t _rightIn1 = 0;
     uint8_t _rightIn2 = 0;
     uint8_t _nSleepPin = 0;
+    int16_t _lastLeft = 0;
+    int16_t _lastRight = 0;
     uint32_t _pwmFrequencyHz = 20000UL;
     uint8_t _pwmResolutionBits = 8;
     uint16_t _maxDuty = 255;

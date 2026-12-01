@@ -7,7 +7,7 @@
 namespace {
 constexpr float pi = 3.14159265358979323846f;
 constexpr float guidedPivotToleranceDeg = 1.2f;
-constexpr float guidedPivotMaxDriftMm = 6.0f;
+constexpr float guidedPivotMaxDriftMm = 20.0f; // 6 mm abortava giros quase completos quando uma roda patinava
 float clamp(float x, float lo, float hi) { return fminf(hi, fmaxf(lo, x)); }
 float sign(float x) { return x < 0 ? -1.0f : 1.0f; }
 float wrap(float x) { while (x >= 180) x -= 360; while (x < -180) x += 360; return x; }
@@ -102,6 +102,9 @@ bool MotionController::startTurn(float angle, MotionType type) {
     targetAngleDeg_ = angle; return true;
 }
 bool MotionController::startTurnLeft90() { return startTurn(90, MotionType::TurnLeft90); }
+float MotionController::getHeadingErrorDeg() const {
+    return wrap(lastImuYawDeg_ * config_.imuYawSign - straightReferenceYawDeg_);
+}
 bool MotionController::startAlignToReference(float minErrorDeg, float maxErrorDeg) {
     if (status_ == MotionStatus::Running || !initialized_) return false;
     MPU6500Reading reading{};
@@ -382,7 +385,9 @@ void MotionController::updateArc(float dt,float ls,float rs,uint32_t now) {
     // Em arco aberto, limita pela velocidade da roda externa (no máximo a linear).
     const float maxRate=wideArc
         ? fminf(config_.maxAngularSpeedDegS,
-                config_.maxLinearSpeedMmS/(arcRadiusMm_+config_.wheelTrackMm*0.61f)*180.0f/pi)
+                // Roda externa até 90 mm/s: a interna fica em ~15 mm/s; abaixo de ~10 mm/s
+                // o N20 engasga, o robô gira em torno dela e o arco fecha (raio real 68-95 mm).
+                fmaxf(90.0f,config_.maxLinearSpeedMmS)/(arcRadiusMm_+config_.wheelTrackMm*0.575f)*180.0f/pi)
         : fminf(16.0f,config_.maxAngularSpeedDegS);
     const float rate=clamp(remaining*config_.turnKpDegPerSecPerDeg,6.0f,maxRate);
     profiledAngularSpeedDegS_=fminf(rate,fmaxf(6.0f,profiledAngularSpeedDegS_+60.0f*dt));
@@ -391,12 +396,29 @@ void MotionController::updateArc(float dt,float ls,float rs,uint32_t now) {
     // Em arco aberto, o pneu escorrega de lado e o robô gira menos que a diferença
     // das rodas indica: bitola efetiva ~1,22x a medida (teste no labirinto em 23/11:
     // 57,7° no IMU contra 70° pelos encoders). A realimentação também ganha mais faixa.
-    const float effectiveRadius=clamp(arcRadiusMm_+3.0f+0.6f*pathError,
-                                     fmaxf(10.0f,arcRadiusMm_-(wideArc?30.0f:5.0f)),
-                                     wideArc?arcRadiusMm_+10.0f:fminf(45.0f,arcRadiusMm_+10.0f));
-    const float halfTrack=config_.wheelTrackMm*0.5f*(wideArc?1.22f:1.0f);
-    applyWheelSpeedTargets(omega*(effectiveRadius-dir*halfTrack),
-                          omega*(effectiveRadius+dir*halfTrack),ls,rs,dt);
+    // Arco aberto: realimentação mais forte e com mais faixa para abrir o raio quando ele fecha.
+    const float effectiveRadius=wideArc
+        ? clamp(arcRadiusMm_+3.0f+1.0f*pathError,arcRadiusMm_-30.0f,arcRadiusMm_+40.0f)
+        : clamp(arcRadiusMm_+3.0f+0.6f*pathError,fmaxf(10.0f,arcRadiusMm_-5.0f),fminf(45.0f,arcRadiusMm_+10.0f));
+    // Bitola efetiva: 1,22 veio de um único arco que abriu demais; nas missões o arco
+    // fechou (raio real médio ~83 mm), então 1,15.
+    const float halfTrack=config_.wheelTrackMm*0.5f*(wideArc?1.15f:1.0f);
+    float leftTarget=omega*(effectiveRadius-dir*halfTrack);
+    float rightTarget=omega*(effectiveRadius+dir*halfTrack);
+    if(wideArc){
+        // A roda interna (~15 mm/s) engasga: o robô gira em torno dela e o arco fecha
+        // (raio real 64-66 mm contra ~100). Mantém a proporção das distâncias das rodas
+        // (interna/externa ~0,2 nos arcos bons) reforçando a interna quando ela atrasa.
+        const float outerTravel=dir>0?travel.rightMm:travel.leftMm;
+        const float innerTravel=dir>0?travel.leftMm:travel.rightMm;
+        const float ratio=(effectiveRadius-halfTrack)/(effectiveRadius+halfTrack);
+        const float lagMm=ratio*outerTravel-innerTravel; // >0: interna atrasada
+        float innerT=dir>0?leftTarget:rightTarget, outerT=dir>0?rightTarget:leftTarget;
+        innerT=fmaxf(0.0f,innerT+2.0f*lagMm);
+        outerT=fmaxf(innerT,outerT-1.0f*fmaxf(0.0f,lagMm));
+        if(dir>0){leftTarget=innerT;rightTarget=outerT;}else{rightTarget=innerT;leftTarget=outerT;}
+    }
+    applyWheelSpeedTargets(leftTarget,rightTarget,ls,rs,dt);
 }
 
 void MotionController::updateTurn(float dt, float ls, float rs, uint32_t now) {
@@ -406,7 +428,7 @@ void MotionController::updateTurn(float dt, float ls, float rs, uint32_t now) {
     const float l = (previousLeftCount_ - startLeftCount_) / config_.leftCountsPerMm * -dir;
     const float r = (previousRightCount_ - startRightCount_) / config_.rightCountsPerMm * dir;
     const float arc = target * pi / 180 * config_.wheelTrackMm * 0.5f;
-    if ((guidedPivot_ && fabsf(distanceTravelledMm_) > 10.0f) ||
+    if ((guidedPivot_ && fabsf(distanceTravelledMm_) > 25.0f) ||
         angle < -4 || angle > target + 30 || l < -20 / config_.leftCountsPerMm ||
         r < -20 / config_.rightCountsPerMm || fabsf(l) > arc * 1.5f + 40 / config_.leftCountsPerMm ||
         fabsf(r) > arc * 1.5f + 40 / config_.rightCountsPerMm) {
@@ -427,8 +449,10 @@ void MotionController::updateTurn(float dt, float ls, float rs, uint32_t now) {
             beginBrake(now);
             return;
         }
-        const float maxRate = fminf(config_.maxAngularSpeedDegS, pivotTrimUsed_ ? 10.0f : 25.0f);
-        const float minRate = fminf(8.0f, maxRate);
+        // No giro no lugar os pneus escorregam de lado e pedem mais força: a ~26 mm/s por roda
+        // uma delas parava no meio do giro (27/11). Mais rápido e com mínimo maior.
+        const float maxRate = fminf(config_.maxAngularSpeedDegS, pivotTrimUsed_ ? 15.0f : 40.0f);
+        const float minRate = fminf(15.0f, maxRate);
         const float rate = clamp(fabsf(remaining) * config_.turnKpDegPerSecPerDeg, minRate, maxRate);
         profiledAngularSpeedDegS_ = fminf(rate, fmaxf(minRate, profiledAngularSpeedDegS_ + 90.0f * dt));
         const float base = profiledAngularSpeedDegS_ * pi / 180 * config_.wheelTrackMm * 0.5f;
@@ -465,10 +489,13 @@ void MotionController::applyWheelSpeedTargets(float lt, float rt, float lm, floa
     if (!br) rightIntegralPwm_ = clamp(rightIntegralPwm_ + 5 * re * dt, -80, 100);
     const float leftAssist = lt > 0.0f ? forwardAssistPwm : 0.0f;
     const float rightAssist = rt > 0.0f ? forwardAssistPwm : 0.0f;
+    // Giro no lugar: roda parada com PWM 220 (limite) na metade dos giros para a direita (v18).
+    // No giro libera o PWM inteiro (255) para vencer o arrasto do pneu.
+    const float pwmCap = (motionType_ == MotionType::TurnLeft90 || motionType_ == MotionType::TurnRight90) ? 255.0f : 220.0f;
     const int lp = static_cast<int>(clamp(config_.leftStaticFrictionPwm +
-        config_.leftFeedForwardPwmPerMmS * fabsf(lt) + 1.5f * le + leftIntegralPwm_ + leftAssist, 0, 220));
+        config_.leftFeedForwardPwmPerMmS * fabsf(lt) + 1.5f * le + leftIntegralPwm_ + leftAssist, 0, pwmCap));
     const int rp = static_cast<int>(clamp(config_.rightStaticFrictionPwm +
-        config_.rightFeedForwardPwmPerMmS * fabsf(rt) + 1.5f * re + rightIntegralPwm_ + rightAssist, 0, 220));
+        config_.rightFeedForwardPwmPerMmS * fabsf(rt) + 1.5f * re + rightIntegralPwm_ + rightAssist, 0, pwmCap));
     motors_.setControlledSpeeds(static_cast<int16_t>(sign(lt) * lp), static_cast<int16_t>(sign(rt) * rp),
                                bl || fabsf(lt) < 0.01f || (!guidedPivot_ && !lp),
                                br || fabsf(rt) < 0.01f || (!guidedPivot_ && !rp));

@@ -164,6 +164,9 @@ public:
     float getDistanceTravelledMm() const;
     float getLinearTargetMm() const { return targetDistanceMm_; }
     float getTurnAngleDeg() const;
+    // Rumo do IMU menos o rumo de referência do corredor (graus; + = virado à esquerda).
+    float getHeadingErrorDeg() const;
+    bool isBraking() const { return braking_; }
     bool arcPathWarning() const { return arcPathWarning_; }
     uint8_t arcHardLimit() const { return arcHardLimit_; }
     float getArcPathErrorMm() const;

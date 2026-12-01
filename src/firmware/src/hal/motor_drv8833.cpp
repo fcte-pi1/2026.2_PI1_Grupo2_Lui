@@ -28,13 +28,13 @@ void MotorDRV8833::writeMotor(uint8_t pwm, uint8_t dir, int16_t speed, bool inve
     digitalWrite(dir, value < 0 ? HIGH : LOW);
     ledcWrite(pwm, value < 0 ? 255+value : value);
 }
-void MotorDRV8833::setLeftSpeed(int16_t value) { if (_initialized && _enabled) writeMotor(_leftIn1,_leftIn2,value,_invertLeft); }
-void MotorDRV8833::setRightSpeed(int16_t value) { if (_initialized && _enabled) writeMotor(_rightIn1,_rightIn2,value,_invertRight); }
+void MotorDRV8833::setLeftSpeed(int16_t value) { _lastLeft = value; if (_initialized && _enabled) writeMotor(_leftIn1,_leftIn2,value,_invertLeft); }
+void MotorDRV8833::setRightSpeed(int16_t value) { _lastRight = value; if (_initialized && _enabled) writeMotor(_rightIn1,_rightIn2,value,_invertRight); }
 void MotorDRV8833::setSpeeds(int16_t l, int16_t r) { setControlledSpeeds(l,r,false,false); }
 void MotorDRV8833::setControlledSpeeds(int16_t l,int16_t r,bool bl,bool br) {
     if (!_initialized || !_enabled) return;
-    if (bl) { ledcWrite(_leftIn1,255); digitalWrite(_leftIn2,HIGH); } else setLeftSpeed(l);
-    if (br) { ledcWrite(_rightIn1,255); digitalWrite(_rightIn2,HIGH); } else setRightSpeed(r);
+    if (bl) { _lastLeft = 0; ledcWrite(_leftIn1,255); digitalWrite(_leftIn2,HIGH); } else setLeftSpeed(l);
+    if (br) { _lastRight = 0; ledcWrite(_rightIn1,255); digitalWrite(_rightIn2,HIGH); } else setRightSpeed(r);
 }
 void MotorDRV8833::stop() {
     if (_leftAttached) ledcWrite(_leftIn1,0);
