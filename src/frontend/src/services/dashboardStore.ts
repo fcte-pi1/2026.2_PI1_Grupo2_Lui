@@ -16,6 +16,8 @@ export interface PontoPid {
   erro: number;
 }
 
+export type EstadoBateria = "ligada" | "desligada" | "sem_sensor";
+
 export interface EstadoDashboard {
   bluetoothTelemetry: BluetoothDiagnostic | null;
   bluetoothLink: BluetoothLinkStatus | null;
@@ -27,6 +29,8 @@ export interface EstadoDashboard {
   trajeto: Array<{ x: number; y: number }>;
 
   tensaoBateria: number | null;
+  // Vem do status do carrinho (a cada 0,75 s), com ou sem corrida.
+  estadoBateria: EstadoBateria | null;
   correnteBateriaA: number | null;
   leiturasSensorMm: { frente: number | null; esquerda: number | null; direita: number | null } | null;
   velocidadeEsq: number | null;
@@ -61,6 +65,7 @@ export function estadoInicial(largura = 4, altura = 4): EstadoDashboard {
     robo: null,
     trajeto: [],
     tensaoBateria: null,
+    estadoBateria: null,
     correnteBateriaA: null,
     leiturasSensorMm: null,
     velocidadeEsq: null,
@@ -187,6 +192,11 @@ export const dashboardStore = {
   },
   reset(largura = estado.largura, altura = estado.altura) {
     estado = estadoInicial(largura, altura);
+    ouvintes.forEach((o) => o());
+  },
+  atualizarBateria(estadoBateria: EstadoBateria | null, tensao: number | null) {
+    if (estado.estadoBateria === estadoBateria && (estadoBateria === null || estado.tensaoBateria === tensao)) return;
+    estado = estadoBateria === null ? { ...estado, estadoBateria } : { ...estado, estadoBateria, tensaoBateria: tensao };
     ouvintes.forEach((o) => o());
   },
   // Redesenha o mapa de uma tentativa salva no navegador (depois de recarregar a página).

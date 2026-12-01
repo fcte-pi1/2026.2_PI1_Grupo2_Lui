@@ -101,3 +101,13 @@ test("preserva o estado de recuperação de eco sem transformar a pausa em nova 
  c.observe(JSON.stringify(status({state:"running",recovering_front_echo:false})));
  assert.equal(c.snapshot().robot?.recovering_front_echo,false);c.close();
 });
+test("status repassa a bateria e descarta valores inválidos",()=>{
+ const c=createRobotControl({send:()=>true});
+ c.observe(JSON.stringify(status({battery_state:"ligada",battery_voltage:7.82})));
+ assert.equal(c.snapshot().robot?.battery_state,"ligada");assert.equal(c.snapshot().robot?.battery_voltage,7.82);
+ c.observe(JSON.stringify(status({battery_state:"desligada",battery_voltage:null})));
+ assert.equal(c.snapshot().robot?.battery_state,"desligada");assert.equal(c.snapshot().robot?.battery_voltage,null);
+ c.observe(JSON.stringify(status({battery_state:"outra",battery_voltage:"7"})));
+ assert.equal(c.snapshot().robot?.battery_state,undefined);assert.equal(c.snapshot().robot?.battery_voltage,undefined);
+ c.close();
+});

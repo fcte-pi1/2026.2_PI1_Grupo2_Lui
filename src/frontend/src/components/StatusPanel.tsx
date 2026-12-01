@@ -1,11 +1,12 @@
 import type { EstadoRobo } from "../types/telemetry";
-import type { EstadoDashboard } from "../services/dashboardStore";
+import type { EstadoBateria, EstadoDashboard } from "../services/dashboardStore";
 import { PidChart } from "./PidChart";
 import { TENSAO_CRITICA, TENSAO_MAXIMA, TENSAO_MINIMA, bateriaCritica } from "../services/bateria";
 
 // HU-09: indicadores de status e telemetria do robô
 
-export function BatteryWidget({ tensao, corrente }: { tensao: number | null; corrente: number | null }) {
+export function BatteryWidget({ tensao, corrente, estadoBateria = null }: { tensao: number | null; corrente: number | null; estadoBateria?: EstadoBateria | null }) {
+  const desligada = estadoBateria === "desligada";
   const critica = bateriaCritica(tensao);
   const pct =
     tensao === null
@@ -19,7 +20,7 @@ export function BatteryWidget({ tensao, corrente }: { tensao: number | null; cor
     >
       <p className="text-sm">Bateria</p>
       <p className={`text-3xl font-semibold ${critica ? "text-red-600" : ""}`}>
-        {tensao === null ? "--" : `${tensao.toFixed(2)} V`}
+        {desligada ? "Desligada" : tensao === null ? "--" : `${tensao.toFixed(2)} V`}
       </p>
       <div className="mt-2 h-2 rounded bg-slate-200 dark:bg-slate-700 overflow-hidden">
         <div
@@ -27,7 +28,11 @@ export function BatteryWidget({ tensao, corrente }: { tensao: number | null; cor
           style={{ width: `${pct}%` }}
         />
       </div>
-      <p className="mt-1 text-xs">{tensao === null ? "sem leitura" : `${pct}% · limite seguro ${TENSAO_CRITICA} V`}</p>
+      <p className="mt-1 text-xs">
+        {desligada ? "carrinho só no cabo"
+          : estadoBateria === "sem_sensor" ? "sensor de bateria sem resposta"
+          : tensao === null ? "sem leitura" : `${pct}% · limite seguro ${TENSAO_CRITICA} V`}
+      </p>
       <p className="mt-1 text-xs text-slate-500">Corrente: {corrente === null ? "--" : `${corrente.toFixed(3)} A`}</p>
     </div>
   );
@@ -85,7 +90,7 @@ export function RobotStateBadge({ estado, motivo }: { estado: EstadoRobo | null;
 export function StatusPanel({ estado }: { estado: EstadoDashboard }) {
   return (
     <div className="flex flex-col gap-4">
-      <BatteryWidget tensao={estado.tensaoBateria} corrente={estado.correnteBateriaA} />
+      <BatteryWidget tensao={estado.tensaoBateria} corrente={estado.correnteBateriaA} estadoBateria={estado.estadoBateria} />
       {estado.leiturasSensorMm && (
         <div className="grid grid-cols-3 gap-2 rounded-xl border border-slate-300 p-3 dark:border-slate-700">
           {([["Frente", estado.leiturasSensorMm.frente], ["Esquerda", estado.leiturasSensorMm.esquerda], ["Direita", estado.leiturasSensorMm.direita]] as const).map(([rotulo, distancia]) => (

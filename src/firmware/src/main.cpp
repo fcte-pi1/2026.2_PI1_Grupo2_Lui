@@ -288,11 +288,49 @@ void formatNullableFloat(bool valid, float value, char* output, size_t capacity,
     snprintf(output, capacity, decimals == 3 ? "%.3f" : "%.2f", value);
 }
 
-void samplePowerMonitor(uint32_t nowMs, bool force = false) {
-    if (!powerMonitorReady) {
-        powerReadingValid = false;
-        return;
+bool beginPowerMonitor() {
+    // Percorrer os endereços anteriores (como uma varredura do I2C) destrava o barramento:
+    // sem isso o INA226 não responde na partida (NACK, código 2), testado em 24/11.
+    for (uint8_t address = 0x08; address < BoardPins::INA226_ADDRESS; ++address) {
+        Wire.beginTransmission(address);
+        Wire.endTransmission();
     }
+    Wire.beginTransmission(BoardPins::INA226_ADDRESS);
+    const uint8_t probe = Wire.endTransmission();
+    const bool ok = probe == 0 && powerMonitor.begin(Wire, mm::network::INA226_SHUNT_RESISTANCE_OHMS,
+                              mm::network::INA226_MAX_EXPECTED_CURRENT_A, BoardPins::INA226_ADDRESS);
+    return ok;
+}
+
+// Só no cabo (bateria desligada) o INA226 lê perto de 0 V: não é bateria fraca.
+enum class BatteryState : uint8_t { NoSensor, Off, On };
+constexpr float BATTERY_OFF_BELOW_V = 3.0f;
+BatteryState batteryState() {
+    if (!powerMonitorReady || !powerReadingValid) return BatteryState::NoSensor;
+    return latestPowerReading.busVoltageV < BATTERY_OFF_BELOW_V ? BatteryState::Off : BatteryState::On;
+}
+const char* batteryStateName(BatteryState state) {
+    return state == BatteryState::On ? "ligada" : state == BatteryState::Off ? "desligada" : "sem_sensor";
+}
+bool batteryOn() { return batteryState() == BatteryState::On; }
+
+void printBattery() {
+    const BatteryState state = batteryState();
+    if (state == BatteryState::On)
+        Serial.printf("BATERIA: ligada %.2f V, %.0f mA\n", latestPowerReading.busVoltageV,
+                      latestPowerReading.currentA * 1000.0f);
+    else if (state == BatteryState::Off)
+        Serial.printf("BATERIA: desligada (%.2f V; carrinho so no cabo)\n", latestPowerReading.busVoltageV);
+    else
+        Serial.println("BATERIA: sem leitura (sensor INA226 nao responde)");
+}
+
+// O INA226 do robô trava ~1 s depois de configurado (não responde mais no I2C; ruído na
+// alimentação, testado em 30/11) e volta depois de uma varredura do barramento. Por isso a
+// bateria é lida só com o carrinho parado, destravando o sensor quando preciso. Durante a
+// corrida o I2C fica só para o giroscópio e vale a última leitura de antes da largada.
+void samplePowerMonitor(uint32_t nowMs, bool force = false) {
+    if (ready) return;
     if (!force && static_cast<uint32_t>(nowMs - lastPowerSampleMs) <
                       mm::network::POWER_SAMPLE_PERIOD_MS) {
         return;
@@ -300,9 +338,20 @@ void samplePowerMonitor(uint32_t nowMs, bool force = false) {
 
     lastPowerSampleMs = nowMs;
     INA226Reading reading{};
-    powerReadingValid = powerMonitor.read(reading) &&
-                        isfinite(reading.busVoltageV) && isfinite(reading.currentA);
+    const auto readOk = [&reading]() {
+        return powerMonitor.read(reading) && isfinite(reading.busVoltageV) && isfinite(reading.currentA);
+    };
+    powerReadingValid = powerMonitorReady && readOk();
+    if (!powerReadingValid) {
+        powerMonitorReady = beginPowerMonitor();
+        powerReadingValid = powerMonitorReady && readOk();
+    }
     if (powerReadingValid) latestPowerReading = reading;
+    // Avisa pelo cabo quando a bateria é ligada ou desligada.
+    static BatteryState lastState = BatteryState::NoSensor;
+    static bool announced = false;
+    const BatteryState state = batteryState();
+    if (!announced || state != lastState) { announced = true; lastState = state; printBattery(); }
 }
 
 void publishTelemetryIfDue(uint32_t nowMs) {
@@ -333,9 +382,9 @@ void publishTelemetryIfDue(uint32_t nowMs) {
     char frontDistance[20];
     char leftDistance[20];
     char rightDistance[20];
-    formatNullableFloat(powerReadingValid, latestPowerReading.busVoltageV,
+    formatNullableFloat(batteryOn(), latestPowerReading.busVoltageV,
                         batteryVoltage, sizeof(batteryVoltage), 2);
-    formatNullableFloat(powerReadingValid, latestPowerReading.currentA,
+    formatNullableFloat(batteryOn(), latestPowerReading.currentA,
                         batteryCurrent, sizeof(batteryCurrent), 3);
     formatNullableFloat(snapshotFresh && filteredFront.valid,
                         filteredFront.distanceCm * 10.0f,
@@ -815,16 +864,21 @@ void publishRobotStatus(uint32_t now, bool force = false) {
     lastRobotStatusMs=now;
     const auto frame=getLateralSnapshot();
     const uint32_t age=frame.ready ? now-frame.sampledAtMs : UINT32_MAX;
-    char packet[480];
+    // A bateria vai no status (a cada 0,5 s, com ou sem corrida) para o site mostrar sempre.
+    char batteryVoltage[20];
+    formatNullableFloat(batteryOn(), latestPowerReading.busVoltageV, batteryVoltage, sizeof(batteryVoltage), 2);
+    char packet[560];
     const int length=snprintf(packet,sizeof(packet),
         "{\"type\":\"robot_status\",\"firmware\":\"maze\",\"boot_id\":%lu,"
-        "\"remote_enabled\":%s,\"state\":\"%s\",\"width\":%u,\"corner\":%u,\"heading\":%u,\"error_reason\":\"%s\",\"sensor_age_ms\":%lu,\"peak_sensor_age_ms\":%lu,\"recovering_front_echo\":%s,\"front_echo_recoveries\":%u}",
+        "\"remote_enabled\":%s,\"state\":\"%s\",\"width\":%u,\"corner\":%u,\"heading\":%u,\"error_reason\":\"%s\",\"sensor_age_ms\":%lu,\"peak_sensor_age_ms\":%lu,\"recovering_front_echo\":%s,\"front_echo_recoveries\":%u,"
+        "\"battery_state\":\"%s\",\"battery_voltage\":%s}",
         static_cast<unsigned long>(remoteBootId),
         MM_REMOTE_MOTION_ENABLED && hardwareReady ? "true" : "false",
         hardwareReady ? remoteState : "error",mazeConfig.cols,
         static_cast<unsigned>(mazeConfig.startCorner),static_cast<unsigned>(mazeConfig.initialHeading),
         lastStopReason,static_cast<unsigned long>(age),static_cast<unsigned long>(peakSensorAgeMs),
-        motion.isSensorPaused()?"true":"false",static_cast<unsigned>(frontEchoRecoveries));
+        motion.isSensorPaused()?"true":"false",static_cast<unsigned>(frontEchoRecoveries),
+        batteryStateName(batteryState()),batteryVoltage);
     if(length>0 && length<static_cast<int>(sizeof(packet)))telemetryClient.publishJson(packet,length);
 }
 
@@ -903,7 +957,7 @@ void handleSerialCommands() {
         const char command = Serial.read();
         if (command == 'x') { safeStop("parada serial",mm::EndReason::ManualStop); continue; }
         if (command == 'h' || command == '?') {
-            Serial.println("g=missao autonoma em5s; x=parar; s=sensores; d=ecos brutos; p=pausar ultrassons; r=retomar sensores; i=teste isolado. Para outra tentativa, reinicie e reposicione.");
+            Serial.println("g=missao autonoma em5s; x=parar; s=sensores; b=bateria; d=ecos brutos; p=pausar ultrassons; r=retomar sensores; i=teste isolado. Para outra tentativa, reinicie e reposicione.");
             Serial.println("v=teste de giro 90 graus a esquerda; V=90 graus a direita; 5s de espera; piso livre; x cancela.");
             Serial.println("a=teste de curva em arco (raio 100mm) a esquerda; A=a direita; de frente para a parede; 5s de espera; x cancela.");
         } else if (command == 'v' || command == 'V') {
@@ -948,6 +1002,10 @@ void handleSerialCommands() {
                 } else Serial.printf("ISOLADO %s sem eco em10leituras\n", labels[side]);
             }
             Serial.println("DIAG ISOLADO FIM: ultrassons seguem PAUSADOS; motores OFF.");
+        } else if (command == 'b') {
+            if (ready) Serial.println("BATERIA: durante a corrida vale a leitura de antes da largada");
+            samplePowerMonitor(millis(), true);
+            printBattery();
         } else if (command == 'r') {
             samplingEnabled.store(true);
             Serial.println("ULTRASSONS RETOMADOS; nenhum movimento iniciado.");
@@ -1009,16 +1067,15 @@ void setup() {
     Wire.setClock(BoardPins::I2C_CLOCK_HZ);
     Wire.setTimeOut(20);
 
-    powerMonitorReady = powerMonitor.begin(
-        Wire,
-        mm::network::INA226_SHUNT_RESISTANCE_OHMS,
-        mm::network::INA226_MAX_EXPECTED_CURRENT_A,
-        BoardPins::INA226_ADDRESS);
+    for (int attempt = 0; attempt < 3 && !powerMonitorReady; ++attempt) {
+        if (attempt) delay(50);
+        powerMonitorReady = beginPowerMonitor();
+    }
     if (powerMonitorReady) {
         Serial.println("HU-09: INA226 inicializado.");
         samplePowerMonitor(millis(), true);
     } else {
-        Serial.println("HU-09: INA226 ausente/não calibrado; bateria será publicada como null.");
+        Serial.println("HU-09: INA226 sem resposta; nova tentativa a cada leitura com o carrinho parado.");
     }
 
     const bool leftEncoderOK = encoderLeft.begin(
@@ -1125,7 +1182,7 @@ void setup() {
                   mazeConfig.rows, mazeConfig.cols,
                   mazeConfig.start.row, mazeConfig.start.col,
                   mazeConfig.goal.row, mazeConfig.goal.col);
-    Serial.println("PRONTO E PARADO: g=missao autonoma; v/V=teste de giro; a/A=teste de arco; x=parar; s=sensores; h=ajuda.");
+    Serial.println("PRONTO E PARADO: g=missao autonoma; v/V=teste de giro; a/A=teste de arco; x=parar; s=sensores; b=bateria; h=ajuda.");
     Serial.println("Perfil de movimento: 60mm/s, aproximacao a20mm/s, giros ate35graus/s; limite 180s. Nenhuma partida automatica.");
 }
 
@@ -1155,6 +1212,7 @@ void loop() {
     publishTelemetryIfDue(nowMs);
 
     if (startDelay.consumeIfDue(nowMs)) {
+        samplePowerMonitor(nowMs, true);   // última leitura da bateria antes de andar
         attemptStartedMs = nowMs;
         ready = true;
         remoteState = "running";

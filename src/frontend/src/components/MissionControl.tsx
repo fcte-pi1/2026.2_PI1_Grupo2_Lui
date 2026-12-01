@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { dashboardStore, type EstadoBateria } from "../services/dashboardStore";
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
 interface Status {
   connected: boolean;
@@ -6,6 +7,7 @@ interface Status {
     firmware: "maze" | "diagnostic"; remote_enabled: boolean;
     state: "ready" | "armed" | "running" | "completed" | "stopped" | "error";
     width: number; corner: number; heading: number; received_at_ms: number; error_reason?:string; recovering_front_echo?:boolean;
+    battery_state?:EstadoBateria; battery_voltage?:number|null;
   };
 }
 const names = {ready:"Pronto",armed:"Partida em 5 segundos",running:"Explorando o labirinto",completed:"Concluído",stopped:"Parado",error:"Falha — confira o robô"};
@@ -30,6 +32,10 @@ export function MissionControl() {
         const data=await response.json() as Status;
         if(active){
           setStatus(data);
+          // Bateria aparece no painel mesmo antes da largada (o status chega com ou sem corrida).
+          if(data.connected && data.robot?.battery_state)
+            dashboardStore.atualizarBateria(data.robot.battery_state,data.robot.battery_voltage ?? null);
+          else dashboardStore.atualizarBateria(null,null);
           if(data.connected && data.robot && ["completed","stopped","error"].includes(data.robot.state))setSubmitted(false);
         }
       } catch {if(active)setStatus(null);}
