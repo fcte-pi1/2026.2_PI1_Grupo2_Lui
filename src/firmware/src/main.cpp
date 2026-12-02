@@ -1183,7 +1183,7 @@ void setup() {
                   mazeConfig.start.row, mazeConfig.start.col,
                   mazeConfig.goal.row, mazeConfig.goal.col);
     Serial.println("PRONTO E PARADO: g=missao autonoma; v/V=teste de giro; a/A=teste de arco; x=parar; s=sensores; b=bateria; h=ajuda.");
-    Serial.println("Perfil de movimento: 60mm/s, aproximacao a20mm/s, giros ate35graus/s; limite 180s. Nenhuma partida automatica.");
+    Serial.println("Perfil de movimento: 60mm/s, aproximacao a20mm/s, giros ate35graus/s; sem limite de tempo. Nenhuma partida automatica.");
 }
 
 #include "navigation/MissionRunner.hpp"  // missão autônoma; usa os objetos globais deste arquivo
@@ -1216,17 +1216,11 @@ void loop() {
         attemptStartedMs = nowMs;
         ready = true;
         remoteState = "running";
-        Serial.println("TENTATIVA INICIADA; limite180s a partir de agora; x interrompe.");
+        Serial.println("TENTATIVA INICIADA; sem limite de tempo; x ou o site interrompem.");
         nmStart();
     }
     if (!ready) {
         delay(2);
-        return;
-    }
-
-    if (static_cast<uint32_t>(nowMs - attemptStartedMs) >=
-        mazeConfig.attemptTimeoutMs) {
-        safeStop("tempo máximo da tentativa excedido");
         return;
     }
 

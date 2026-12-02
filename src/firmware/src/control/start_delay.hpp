@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-// Non-blocking, cancellable delay. The mission's 180s start after it expires.
+// Non-blocking, cancellable delay. The mission starts after it expires.
 class StartDelay {
 public:
     void arm(uint32_t now, uint32_t delay) { started_ = now; delay_ = delay; pending_ = true; }
