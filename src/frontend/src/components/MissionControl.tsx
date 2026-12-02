@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { dashboardStore, type EstadoBateria } from "../services/dashboardStore";
 const API = import.meta.env.VITE_API_URL ?? "http://localhost:3000";
 interface Status {
   connected: boolean;
@@ -6,6 +7,7 @@ interface Status {
     firmware: "maze" | "diagnostic"; remote_enabled: boolean;
     state: "ready" | "armed" | "running" | "completed" | "stopped" | "error";
     width: number; corner: number; heading: number; received_at_ms: number; error_reason?:string; recovering_front_echo?:boolean;
+    battery_state?:EstadoBateria; battery_voltage?:number|null;
   };
 }
 const names = {ready:"Pronto",armed:"Partida em 5 segundos",running:"Explorando o labirinto",completed:"Concluído",stopped:"Parado",error:"Falha — confira o robô"};
@@ -30,6 +32,10 @@ export function MissionControl() {
         const data=await response.json() as Status;
         if(active){
           setStatus(data);
+          // Bateria aparece no painel mesmo antes da largada (o status chega com ou sem corrida).
+          if(data.connected && data.robot?.battery_state)
+            dashboardStore.atualizarBateria(data.robot.battery_state,data.robot.battery_voltage ?? null);
+          else dashboardStore.atualizarBateria(null,null);
           if(data.connected && data.robot && ["completed","stopped","error"].includes(data.robot.state))setSubmitted(false);
         }
       } catch {if(active)setStatus(null);}
@@ -81,7 +87,7 @@ export function MissionControl() {
       <button type="button" disabled={!canStart} onClick={()=>void command("start")} className="rounded-md bg-emerald-700 px-4 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-40">{startPending?"Enviando…":"Iniciar missão"}</button>
       <button type="button" disabled={!connected||stopPending} onClick={()=>void command("stop")} className="rounded-md bg-red-700 px-4 py-2 font-medium text-white disabled:cursor-not-allowed disabled:opacity-40">{stopPending?"Parando…":"Parar robô"}</button>
     </div>
-    <p className="mt-3 text-sm text-slate-500">Posicione o robô no início antes de cada partida. Destino: canto diagonalmente oposto. A ESP calibra imóvel e espera 5 segundos; limite de percurso: 180 segundos.</p>
+    <p className="mt-3 text-sm text-slate-500">Posicione o robô no início antes de cada partida. Destino: canto diagonalmente oposto. A ESP calibra imóvel e espera 5 segundos; não há limite de tempo para o percurso.</p>
     {robot&&connected&&<p className="mt-1 text-sm text-slate-500">Configuração informada pela ESP: {robot.width}×4. A posição no mapa é estimada pelos sensores e encoders.</p>}
     {connected&&robot?.state==="error"&&robot.error_reason&&<p role="alert" className="mt-2 text-sm text-red-700">Motivo da parada: {robot.error_reason}</p>}
     {reason&&<p className="mt-2 text-sm text-amber-700">{reason}</p>}

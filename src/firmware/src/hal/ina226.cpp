@@ -52,10 +52,20 @@ bool INA226::begin(TwoWire& bus,
     }
 
     const uint16_t calibration = static_cast<uint16_t>(calibrationFloat);
-    if (!writeRegister(REG_CALIBRATION, calibration)) {
+    // No robô a escrita da calibração às vezes não fica gravada mesmo com ACK
+    // (registrador lido = 0, testado em 24/11): grava, confere e repete.
+    bool calibrated = false;
+    for (int attempt = 0; attempt < 3 && !calibrated; ++attempt) {
+        if (attempt) delay(5);
+        uint16_t readBack = 0;
+        calibrated = writeRegister(REG_CALIBRATION, calibration) &&
+                     readRegister(REG_CALIBRATION, readBack) && readBack == calibration;
+    }
+    if (!calibrated) {
         _currentLsbA = 0.0f;
         return false;
     }
+    _calibration = calibration;
 
     _initialized = true;
     return true;
@@ -69,6 +79,16 @@ bool INA226::read(INA226Reading& reading) {
     uint16_t rawCurrent = 0;
     uint16_t rawPower = 0;
 
+    // O módulo do robô reinicia sozinho (queda de alimentação) e volta à calibração 0:
+    // nesse caso grava configuração e calibração de novo antes de ler.
+    uint16_t calibrationNow = 0;
+    if (!readRegister(REG_CALIBRATION, calibrationNow)) return false;
+    if (calibrationNow != _calibration) {
+        ++_resetCount;
+        if (!writeRegister(REG_CONFIGURATION, 0x4127) ||
+            !writeRegister(REG_CALIBRATION, _calibration)) return false;
+        delay(3); // uma conversão (1,1 ms + 1,1 ms) com a calibração nova
+    }
     if (!readRegister(REG_BUS_VOLTAGE, rawBus) ||
         !readRegister(REG_SHUNT_VOLTAGE, rawShunt) ||
         !readRegister(REG_CURRENT, rawCurrent) ||

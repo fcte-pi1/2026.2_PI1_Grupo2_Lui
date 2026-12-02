@@ -24,6 +24,8 @@ public:
     bool read(INA226Reading& reading);
     bool isInitialized() const;
     float currentLsbA() const;
+    // Quantas vezes o chip reiniciou sozinho e foi reconfigurado.
+    uint32_t resetCount() const { return _resetCount; }
 
 private:
     bool writeRegister(uint8_t reg, uint16_t value);
@@ -32,6 +34,8 @@ private:
     TwoWire* _bus = nullptr;
     uint8_t _address = 0x40;
     bool _initialized = false;
+    uint16_t _calibration = 0;
+    uint32_t _resetCount = 0;
     float _currentLsbA = 0.0f;
     float _shuntResistanceOhms = 0.0f;
 };

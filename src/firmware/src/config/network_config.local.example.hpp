@@ -12,5 +12,5 @@
 #define MM_INITIAL_HEADING 1
 
 // Calibre os valores de acordo com o resistor shunt e o intervalo do seu módulo.
-#define MM_INA226_SHUNT_RESISTANCE_OHMS 0.01f
-#define MM_INA226_MAX_EXPECTED_CURRENT_A 5.0f
+#define MM_INA226_SHUNT_RESISTANCE_OHMS 0.1f  // shunt de 0,1 ohm (teste de hardware 3.8)
+#define MM_INA226_MAX_EXPECTED_CURRENT_A 0.8f // com 0,1 ohm o INA226 mede até ~0,82 A

@@ -29,6 +29,17 @@ public:
     float getYawDegrees() const;
     bool isInitialized() const;
     uint8_t deviceId() const;
+    // Diagnóstico e correção de deriva (27/11: o rumo passou a correr ~2,5 graus/s com o robô parado).
+    int16_t lastRawGyroZ() const { return _lastRawZ; }
+    int16_t lastRawAccelZ() const { return _lastRawAccelZ; }
+    int32_t gyroZBiasRaw() const { return _gyroZBiasRaw; }
+    uint16_t reconfigCount() const { return _reconfigCount; }
+    // Mede o giro parado (média de amostras cruas); false se não conseguiu ler.
+    bool sampleStillGyroZ(uint16_t samples, float& meanRaw, float& spreadRaw);
+    // Troca o zero do giro e tira do rumo a deriva acumulada nos últimos elapsedS segundos.
+    void correctBias(int32_t newBiasRaw, float elapsedS);
+    // Confere se o sensor reiniciou sozinho (PWR_MGMT_1 fora do configurado) e reconfigura.
+    bool checkConfig();
 
 private:
     bool writeRegister(uint8_t reg, uint8_t value);
@@ -43,4 +54,9 @@ private:
     int32_t _gyroZBiasRaw = 0;
     float _yawDegrees = 0.0f;
     uint32_t _lastUpdateUs = 0;
+    int16_t _lastRawZ = 0;
+    int16_t _lastRawAccelZ = 0;
+    uint16_t _reconfigCount = 0;
+    uint16_t _readsSinceCheck = 0;
+    bool configure();
 };

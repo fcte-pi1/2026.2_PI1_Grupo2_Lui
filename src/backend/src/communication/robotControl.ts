@@ -13,6 +13,8 @@ export type RobotStatus = {
   front_echo_recoveries?: number;
   sensor_age_ms?: number;
   peak_sensor_age_ms?: number;
+  battery_state?: "ligada" | "desligada" | "sem_sensor";
+  battery_voltage?: number | null;
 };
 type Ack = { type: "robot_ack"; id: string; accepted: boolean; message: string };
 export class RobotCommandError extends Error {
@@ -58,7 +60,10 @@ export function createRobotControl(options: {
         ...(typeof p.recovering_front_echo==="boolean"?{recovering_front_echo:p.recovering_front_echo}:{}),
         ...(integer(p.front_echo_recoveries,0,65535)?{front_echo_recoveries:Number(p.front_echo_recoveries)}:{}),
         ...(integer(p.sensor_age_ms,0,0xffffffff)?{sensor_age_ms:Number(p.sensor_age_ms)}:{}),
-        ...(integer(p.peak_sensor_age_ms,0,0xffffffff)?{peak_sensor_age_ms:Number(p.peak_sensor_age_ms)}:{})};
+        ...(integer(p.peak_sensor_age_ms,0,0xffffffff)?{peak_sensor_age_ms:Number(p.peak_sensor_age_ms)}:{}),
+        ...(["ligada","desligada","sem_sensor"].includes(String(p.battery_state))?{battery_state:p.battery_state as RobotStatus["battery_state"]}:{}),
+        ...(p.battery_voltage===null||(typeof p.battery_voltage==="number"&&Number.isFinite(p.battery_voltage)&&p.battery_voltage>=0&&p.battery_voltage<30)
+          ?{battery_voltage:p.battery_voltage as number|null}:{})};
       disconnected = false;
     }
     if (p.type === "robot_ack" && typeof p.id === "string" && typeof p.accepted === "boolean" && typeof p.message === "string") {

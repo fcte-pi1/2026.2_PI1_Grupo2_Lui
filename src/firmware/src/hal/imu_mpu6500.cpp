@@ -37,12 +37,7 @@ bool IMUMPU6500::begin(TwoWire& bus, uint8_t address) {
         return false;
     }
     delay(100);
-    if (!writeRegister(REG_PWR_MGMT_1, 0x01) || // PLL com gyro X
-        !writeRegister(REG_CONFIG, 0x03) ||     // DLPF
-        !writeRegister(REG_SMPLRT_DIV, 0x04) ||
-        !writeRegister(REG_GYRO_CONFIG, 0x00) || // +/-250 dps
-        !writeRegister(REG_ACCEL_CONFIG, 0x00) || // +/-2 g
-        !writeRegister(REG_ACCEL_CONFIG2, 0x03)) {
+    if (!configure()) {
         return false;
     }
 
@@ -51,6 +46,49 @@ bool IMUMPU6500::begin(TwoWire& bus, uint8_t address) {
     _lastUpdateUs = micros();
     _initialized = true;
     return true;
+}
+
+bool IMUMPU6500::configure() {
+    return writeRegister(REG_PWR_MGMT_1, 0x01) && // PLL com gyro X
+           writeRegister(REG_CONFIG, 0x03) &&     // DLPF
+           writeRegister(REG_SMPLRT_DIV, 0x04) &&
+           writeRegister(REG_GYRO_CONFIG, 0x00) && // +/-250 dps
+           writeRegister(REG_ACCEL_CONFIG, 0x00) && // +/-2 g
+           writeRegister(REG_ACCEL_CONFIG2, 0x03);
+}
+
+bool IMUMPU6500::checkConfig() {
+    uint8_t pwr = 0, gyro = 0;
+    if (!readRegister(REG_PWR_MGMT_1, pwr) || !readRegister(REG_GYRO_CONFIG, gyro)) return false;
+    if (pwr == 0x01 && (gyro & 0x18) == 0) return true;
+    ++_reconfigCount;
+    configure();
+    return false;
+}
+
+bool IMUMPU6500::sampleStillGyroZ(uint16_t samples, float& meanRaw, float& spreadRaw) {
+    if (!_initialized || samples == 0) return false;
+    int64_t sum = 0;
+    int16_t lo = 32767, hi = -32768;
+    uint16_t n = 0;
+    for (uint16_t i = 0; i < samples; ++i) {
+        int16_t z = 0;
+        if (readRawGyroZ(z)) { sum += z; ++n; if (z < lo) lo = z; if (z > hi) hi = z; }
+        delay(2);
+    }
+    if (n < samples / 2) return false;
+    meanRaw = static_cast<float>(sum) / n;
+    spreadRaw = static_cast<float>(hi - lo);
+    _lastUpdateUs = micros();   // o tempo parado amostrando não entra na integração
+    return true;
+}
+
+void IMUMPU6500::correctBias(int32_t newBiasRaw, float elapsedS) {
+    const float rateErrDps = static_cast<float>(newBiasRaw - _gyroZBiasRaw) / GYRO_LSB_PER_DPS;
+    _yawDegrees -= rateErrDps * elapsedS;
+    while (_yawDegrees >= 180.0f) _yawDegrees -= 360.0f;
+    while (_yawDegrees < -180.0f) _yawDegrees += 360.0f;
+    _gyroZBiasRaw = newBiasRaw;
 }
 
 bool IMUMPU6500::calibrateGyroZ(uint16_t samples, uint16_t intervalMs) {
@@ -90,6 +128,9 @@ bool IMUMPU6500::read(MPU6500Reading& reading) {
         return false;
     }
 
+    _lastRawZ = values[6];
+    _lastRawAccelZ = values[2];
+    if (++_readsSinceCheck >= 200) { _readsSinceCheck = 0; checkConfig(); }
     const uint32_t nowUs = micros();
     float dtSeconds = static_cast<float>(nowUs - _lastUpdateUs) / 1000000.0f;
     _lastUpdateUs = nowUs;
