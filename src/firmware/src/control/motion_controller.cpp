@@ -492,10 +492,18 @@ void MotionController::applyWheelSpeedTargets(float lt, float rt, float lm, floa
     // Giro no lugar: roda parada com PWM 220 (limite) na metade dos giros para a direita (v18).
     // No giro libera o PWM inteiro (255) para vencer o arrasto do pneu.
     const float pwmCap = (motionType_ == MotionType::TurnLeft90 || motionType_ == MotionType::TurnRight90) ? 255.0f : 220.0f;
-    const int lp = static_cast<int>(clamp(config_.leftStaticFrictionPwm +
-        config_.leftFeedForwardPwmPerMmS * fabsf(lt) + 1.5f * le + leftIntegralPwm_ + leftAssist, 0, pwmCap));
-    const int rp = static_cast<int>(clamp(config_.rightStaticFrictionPwm +
-        config_.rightFeedForwardPwmPerMmS * fabsf(rt) + 1.5f * re + rightIntegralPwm_ + rightAssist, 0, pwmCap));
+    // Empurrão na saída: com o peso do carrinho o N20 só sai do lugar com ~150 de 255 (~60%;
+    // teste no chão em 01/12, mesmo valor que o Grupo 01 usa como zona morta). O controle começa
+    // em 90 e sobe devagar: a roda ficava parada e travava a arrancada e o arco. Roda que deve
+    // andar e está parada recebe no mínimo 150; assim que gira, volta o controle normal.
+    constexpr float BREAKAWAY_PWM = 150.0f;
+    constexpr float STOPPED_MM_S = 5.0f;
+    const float leftFloor = !bl && fabsf(lt) > 0.5f && fabsf(lm) < STOPPED_MM_S ? BREAKAWAY_PWM : 0.0f;
+    const float rightFloor = !br && fabsf(rt) > 0.5f && fabsf(rm) < STOPPED_MM_S ? BREAKAWAY_PWM : 0.0f;
+    const int lp = static_cast<int>(clamp(fmaxf(leftFloor, config_.leftStaticFrictionPwm +
+        config_.leftFeedForwardPwmPerMmS * fabsf(lt) + 1.5f * le + leftIntegralPwm_ + leftAssist), 0, pwmCap));
+    const int rp = static_cast<int>(clamp(fmaxf(rightFloor, config_.rightStaticFrictionPwm +
+        config_.rightFeedForwardPwmPerMmS * fabsf(rt) + 1.5f * re + rightIntegralPwm_ + rightAssist), 0, pwmCap));
     motors_.setControlledSpeeds(static_cast<int16_t>(sign(lt) * lp), static_cast<int16_t>(sign(rt) * rp),
                                bl || fabsf(lt) < 0.01f || (!guidedPivot_ && !lp),
                                br || fabsf(rt) < 0.01f || (!guidedPivot_ && !rp));

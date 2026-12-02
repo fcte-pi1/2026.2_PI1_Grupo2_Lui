@@ -11,7 +11,9 @@ enum class Phase : uint8_t {
     Done
 };
 
-constexpr float WALL_MM = 99.0f;            // lado com leitura menor que isso = parede
+constexpr float WALL_MM = 99.0f;
+constexpr float OPEN_RUN_MM = 150.0f;       // lateral aberta: leituras acima disso...
+constexpr uint8_t OPEN_RUN_SAMPLES = 4;     // ...em pelo menos tantas leituras seguidas da reta            // lado com leitura menor que isso = parede
 constexpr float FRONT_WALL_CM = 8.0f;       // frente < 8 cm = parede desta célula
 constexpr float FRONT_OPEN_CM = 13.0f;      // frente > 13 cm = aberta
 constexpr float SIDE_SENSOR_AHEAD_MM = 85.0f;
@@ -48,6 +50,8 @@ struct State {
     uint16_t sampL[24] = {}, sampR[24] = {};
     uint8_t nL = 0, nR = 0;
     uint32_t lastSampleStamp = 0;
+    int8_t imuPendingSign = 0;       // deriva vista uma vez: só vale se repetir com o mesmo sinal
+    float imuPendingMean = 0.0f;
     // Reta em andamento.
     float moveStartOffsetMm = 0.0f, moveTargetMm = 0.0f, moveDoneMm = 0.0f;
     uint8_t moveRetries = 0;
@@ -388,13 +392,25 @@ void imuStillCheck() {
     if (abs(imu.lastRawAccelZ()) < 6000) incident("IMU acelerometro Z=%d (esperado ~16384): sensor travado?", imu.lastRawAccelZ());
     // 0,3 graus/s deixava passar 0,23 (zero ruim da calibração da largada, v15 t3): 14 graus em 1 min.
     // A média de 150 amostras parado varia ~0,02 graus/s, então 0,08 é seguro.
+    // A "deriva" medida parado trocava de sinal em 85% das checagens seguintes (58 de 68, 01/12):
+    // era ruído (carrinho ainda balançando), e cada correção girava o rumo em até 5,7 graus para
+    // trás, entortando o carrinho até encostar na parede. Agora o zero só muda se a deriva se
+    // repetir com o mesmo sinal, e o rumo não é girado para trás (as paredes corrigem o resto).
     if (spread < 400.0f && fabsf(errDps) > 0.08f) {
-        const float before = motion.getHeadingErrorDeg();
-        imu.correctBias(static_cast<int32_t>(lroundf(mean)), elapsedS);
-        MPU6500Reading reading{};
-        imu.read(reading);
-        incident("IMU DERIVANDO %+.2f graus/s: zero refeito, rumo corrigido %+.1f graus", errDps, -errDps * elapsedS);
-        Serial.printf("NM IMU: rumo-corredor antes=%+.1f (o controle so ve depois do proximo movimento)\n", before);
+        const int8_t sign = errDps > 0.0f ? 1 : -1;
+        if (s.imuPendingSign == sign) {
+            imu.correctBias(static_cast<int32_t>(lroundf(0.5f * (mean + s.imuPendingMean))), 0.0f);
+            MPU6500Reading reading{};
+            imu.read(reading);
+            incident("IMU DERIVANDO %+.2f graus/s confirmado 2x: zero refeito (rumo nao girado)", errDps);
+            s.imuPendingSign = 0;
+        } else {
+            s.imuPendingSign = sign;
+            s.imuPendingMean = mean;
+            Serial.printf("NM IMU: deriva %+.2f graus/s vista 1x; so corrige se repetir\n", errDps);
+        }
+    } else {
+        s.imuPendingSign = 0;
     }
     s.lastImuCheckMs = millis();
 }
@@ -429,6 +445,24 @@ void observe() {
                       s.x, s.y, s.nL, mL, lt, s.nR, mR, rt, WALL_MM);
         if (s.nL >= 3) { leftValid = true; leftWall = mL < WALL_MM; }
         if (s.nR >= 3) { rightValid = true; rightWall = mR < WALL_MM; }
+        // Abertura por leituras seguidas (como o Grupo 01): perto de uma quina o feixe largo pega a
+        // ponta da parede vizinha e algumas leituras caem, puxando a mediana para "parede" numa
+        // abertura de verdade. 4 leituras seguidas acima de 15 cm só acontecem com o lado aberto.
+        auto openRun = [](const uint16_t* v, uint8_t n) {
+            uint8_t run = 0, best = 0;
+            for (uint8_t i = 0; i < n; ++i) { run = v[i] > OPEN_RUN_MM ? run + 1 : 0; if (run > best) best = run; }
+            return best;
+        };
+        if (leftValid && leftWall && openRun(s.sampL, s.nL) >= OPEN_RUN_SAMPLES) {
+            leftWall = false;
+            incident("lado ESQ aberto por %u leituras seguidas acima de %.0fmm (mediana %.0fmm dizia parede)",
+                     openRun(s.sampL, s.nL), OPEN_RUN_MM, mL);
+        }
+        if (rightValid && rightWall && openRun(s.sampR, s.nR) >= OPEN_RUN_SAMPLES) {
+            rightWall = false;
+            incident("lado DIR aberto por %u leituras seguidas acima de %.0fmm (mediana %.0fmm dizia parede)",
+                     openRun(s.sampR, s.nR), OPEN_RUN_MM, mR);
+        }
         if (s.nL < 3) incident("lado esquerdo sem amostras suficientes (%u)", s.nL);
         if (s.nR < 3) incident("lado direito sem amostras suficientes (%u)", s.nR);
         // Amostras misturadas (parte parede, parte aberta): leitura duvidosa.
